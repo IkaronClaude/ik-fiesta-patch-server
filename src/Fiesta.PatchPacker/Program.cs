@@ -47,6 +47,18 @@ try
             Console.WriteLine($"Seeded baseline: {n} files -> {manifest}");
             return 0;
         }
+        case "snapshot":
+        {
+            var basePath = Req("--base");
+            var patches  = Req("--patches");
+            var outDir   = Req("--out");
+            var r = await SnapshotCommand.ExecuteAsync(basePath, patches, outDir);
+            Console.WriteLine(
+                $"Snapshot: {r.SourceFiles} base files + {r.AppliedPatches} patches " +
+                $"({r.PatchedFiles} file updates), latest v{r.LatestVersion}, " +
+                $"{r.MissingPatches} missing -> {outDir}");
+            return r.MissingPatches > 0 ? 1 : 0;
+        }
         default:
             Console.Error.WriteLine($"fiesta-patch: unknown command '{command}'");
             Usage();
@@ -71,6 +83,7 @@ USAGE
   fiesta-patch seed --client <dir> --manifest <file> [--include .shn,.txt]
   fiesta-patch pack --client <dir> --out <dir> [--manifest <file>]
                     [--overrides <dir>] [--base-url <url>]
+  fiesta-patch snapshot --base <dir> --patches <dir> --out <dir>
 
 COMMANDS
   seed   Establish the baseline (version 0) = what players currently have (the
@@ -83,6 +96,10 @@ COMMANDS
            --manifest   default <out>/.patch-manifest.json
            --overrides  files that win over --client (same relative path)
            --base-url   URL prefix for patch URLs in the index
+
+  snapshot  Reconstruct a fully-patched client: copy --base, then apply every
+            patch in --patches (patch-index.json + patches/) into --out. The
+            consumer side of pack; the offline twin of the player patcher.
 
 SERVE / CLIENT
   server/  — a tiny HTTP server (Windows PowerShell / Dockerfile) that serves the

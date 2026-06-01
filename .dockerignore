@@ -1,0 +1,7 @@
+src/
+client/
+**/bin/
+**/obj/
+.git/
+.github/
+*.md

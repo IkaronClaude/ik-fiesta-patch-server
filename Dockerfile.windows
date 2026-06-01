@@ -1,0 +1,9 @@
+# ik-fiesta-patch-server — Windows patch server (Server Core + PowerShell).
+# Serves C:\patches over HTTP via serve-patches.ps1. Mount your output at runtime:
+#   docker run -p 80:80 -v C:\path\to\patch-output:C:\patches ik-fiesta-patch-server
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
+SHELL ["powershell", "-Command", "$ErrorActionPreference = 'Stop';"]
+RUN New-Item -ItemType Directory -Path C:\patches -Force | Out-Null
+COPY server/serve-patches.ps1 C:/serve-patches.ps1
+EXPOSE 80
+CMD ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\serve-patches.ps1"]

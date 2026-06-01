@@ -2,9 +2,8 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Mimir.Core.Providers;
 
-namespace Mimir.Cli;
+namespace Fiesta.PatchPacker;
 
 /// <summary>
 /// Tracks file hashes from the last pack, stored as .mimir-pack-manifest-{env}.json in the project dir.
@@ -76,42 +75,47 @@ public static class PackCommand
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    /// <param name="clientDir">Directory of the current client files to publish
+    /// (e.g. a `mimir build` output dir, or any client file tree — the packer is
+    /// content-agnostic and diffs whatever is here).</param>
+    /// <param name="outputDir">Where patches/ and patch-index.json are written.</param>
+    /// <param name="manifestPath">JSON manifest of the last-packed hashes; read to
+    /// diff, rewritten after packing. Seed it first with the `seed` command.</param>
+    /// <param name="overridesDir">Optional files that win over clientDir (same relpath).</param>
+    /// <param name="baseUrl">Optional URL prefix for patch URLs in the index.</param>
     public static async Task<(string message, int version)> ExecuteAsync(
-        string projectDir, string buildDir, string outputDir, string envName, string? baseUrl = null)
+        string clientDir, string outputDir, string manifestPath,
+        string? overridesDir = null, string? baseUrl = null)
     {
-        // Step 1: Find build output for the environment
-        var clientBuildDir = Path.Combine(buildDir, envName);
-        if (!Directory.Exists(clientBuildDir))
-            return ("Build directory does not exist. Run 'mimir build --all' first.", 0);
+        // Step 1: the current client files
+        if (!Directory.Exists(clientDir))
+            return ($"Client directory does not exist: {clientDir}", 0);
 
-        // Step 2: Hash all files in the build output
-        // Maps relative path → (sha256, absolute source path)
+        // Step 2: Hash all files. Maps relative path → (sha256, absolute source path)
         var currentFiles = new Dictionary<string, (string hash, string sourcePath)>();
-        foreach (var file in Directory.EnumerateFiles(clientBuildDir, "*", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(clientDir, "*", SearchOption.AllDirectories))
         {
-            var relPath = Path.GetRelativePath(clientBuildDir, file).Replace('\\', '/');
+            var relPath = Path.GetRelativePath(clientDir, file).Replace('\\', '/');
             var hash = await HashFileAsync(file);
             currentFiles[relPath] = (hash, file);
         }
 
-        // Step 2b: Overlay override files from project overrides/<env>/
-        var overrideDir = Path.Combine(projectDir, "overrides", envName);
-        if (Directory.Exists(overrideDir))
+        // Step 2b: Overlay override files (win over clientDir on matching relpath).
+        if (!string.IsNullOrEmpty(overridesDir) && Directory.Exists(overridesDir))
         {
-            foreach (var file in Directory.EnumerateFiles(overrideDir, "*", SearchOption.AllDirectories))
+            foreach (var file in Directory.EnumerateFiles(overridesDir, "*", SearchOption.AllDirectories))
             {
-                var relPath = Path.GetRelativePath(overrideDir, file).Replace('\\', '/');
+                var relPath = Path.GetRelativePath(overridesDir, file).Replace('\\', '/');
                 var hash = await HashFileAsync(file);
-                currentFiles[relPath] = (hash, file); // override wins over build output
+                currentFiles[relPath] = (hash, file);
             }
         }
 
         if (currentFiles.Count == 0)
-            return ("No files found in build output.", 0);
+            return ("No files found in client directory.", 0);
 
-        // Step 3: Load previous manifest (per-env).
-        // The baseline (v0) is established by `mimir import` — run with --retain-pack-baseline to skip reseed.
-        var manifestPath = Path.Combine(projectDir, $".mimir-pack-manifest-{envName}.json");
+        // Step 3: Load previous manifest. The baseline (v0) is established by the
+        // `seed` command (hashes of what players currently have / the stock client).
         PackManifest? previousManifest = null;
         if (File.Exists(manifestPath))
         {
@@ -252,35 +256,27 @@ public static class PackCommand
     }
 
     /// <summary>
-    /// Seeds the per-env pack manifest (version 0) by hashing the original source files at
-    /// <paramref name="importPath"/>. Called by the build command after a successful build.
-    /// The baseline represents what players currently have (the stock client), so the first
-    /// <c>mimir pack</c> includes every file that Mimir's output differs from — including
-    /// files that differ only due to roundtrip fidelity (e.g. zeroed string padding).
-    /// This is intentional: players must receive Mimir's rebuilt versions to pass client
-    /// integrity checks, even for files with no intentional data changes.
-    /// After the first patch lands, subsequent packs only include actually-changed files.
+    /// Seed the baseline manifest (version 0) by hashing what players currently
+    /// have — the stock client tree at <paramref name="clientDir"/>. The first
+    /// <c>pack</c> then includes every file that differs from this baseline
+    /// (including files that differ only due to rebuild/roundtrip fidelity, which
+    /// players still need to pass client integrity checks). Subsequent packs only
+    /// include actually-changed files. Optionally restrict to
+    /// <paramref name="includeExtensions"/> (e.g. <c>.shn</c>, <c>.txt</c>);
+    /// null/empty includes everything.
     /// </summary>
     public static async Task<int> SeedBaselineAsync(
-        string projectDir,
-        string envName,
-        string importPath,
-        IReadOnlyList<IDataProvider> providers)
+        string clientDir, string manifestPath, IReadOnlyCollection<string>? includeExtensions = null)
     {
-        var manifestPath = Path.Combine(projectDir, $".mimir-pack-manifest-{envName}.json");
-
         var allFiles = new Dictionary<string, string>();
-        if (Directory.Exists(importPath))
+        if (Directory.Exists(clientDir))
         {
-            foreach (var file in Directory.EnumerateFiles(importPath, "*", SearchOption.AllDirectories))
+            foreach (var file in Directory.EnumerateFiles(clientDir, "*", SearchOption.AllDirectories))
             {
-                if (!providers.Any(p => p.CanHandle(file)))
+                if (includeExtensions is { Count: > 0 }
+                    && !includeExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
                     continue;
-
-                // Relpath relative to importPath matches build output layout:
-                // e.g. importPath=Z:/ClientSource, file=.../ClientSource/ressystem/ItemInfo.shn
-                //      → relpath "ressystem/ItemInfo.shn" == pack relpath in build/client/
-                var relPath = Path.GetRelativePath(importPath, file).Replace('\\', '/');
+                var relPath = Path.GetRelativePath(clientDir, file).Replace('\\', '/');
                 allFiles[relPath] = await HashFileAsync(file);
             }
         }

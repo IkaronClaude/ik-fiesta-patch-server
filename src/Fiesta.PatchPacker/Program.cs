@@ -28,7 +28,14 @@ try
     {
         case "pack":
         {
-            var client   = Req("--client");
+            var client = Req("--client");
+            var server = Opt("--server");
+            if (server is not null)
+            {
+                // Publish mode: diff against the live server's baseline + upload.
+                return await PackCommand.PublishAsync(
+                    client, server, Req("--api-key"), Opt("--overrides"), Opt("--base-url"));
+            }
             var outDir   = Req("--out");
             var manifest = Opt("--manifest") ?? Path.Combine(outDir, ".patch-manifest.json");
             var (msg, ver) = await PackCommand.ExecuteAsync(
@@ -90,6 +97,8 @@ USAGE
   fiesta-patch seed --client <dir> --manifest <file> [--include .shn,.txt]
   fiesta-patch pack --client <dir> --out <dir> [--manifest <file>]
                     [--overrides <dir>] [--base-url <url>]
+  fiesta-patch pack --client <dir> --server <url> --api-key <key>   # publish
+                    [--overrides <dir>] [--base-url <url>]
   fiesta-patch snapshot --base <dir> --patches <dir> --out <dir>
   fiesta-patch upload --out <dir> --server <url> --api-key <key>
 
@@ -98,12 +107,17 @@ COMMANDS
          stock client). Run once before the first pack. --include restricts to
          given extensions (default: all files).
 
-  pack   Diff --client against the manifest; write changed files to
+  pack   Diff --client against the baseline; write changed files to
          <out>/patches/patch-v<N>.zip, refresh <out>/patches/patch-master.zip
-         and <out>/patch-index.json, then update the manifest.
+         and <out>/patch-index.json, then advance the baseline.
            --manifest   default <out>/.patch-manifest.json
            --overrides  files that win over --client (same relative path)
            --base-url   URL prefix for patch URLs in the index
+         With --server <url> --api-key <key> instead of --out, pack runs in
+         PUBLISH mode: it diffs against the SERVER's live baseline (fetched as
+         hashes, no file download), uploads only the changed zips + index, and
+         advances the server baseline. Stateless -- ideal for a build agent;
+         no local seed/manifest needed.
 
   snapshot  Reconstruct a fully-patched client: copy --base, then apply every
             patch in --patches (patch-index.json + patches/) into --out. The

@@ -45,27 +45,46 @@ zip; older ones are pruned and those clients fall back to the master.
 
 ```bash
 dotnet build -c Release          # produces `fiesta-patch`
+```
 
-# 1. baseline = what players have now
+**Publish (recommended — stateless, server-baseline).** Diffs your client against
+what's *live on the server* and uploads only what changed. It needs no local
+baseline, so a build agent with a fresh checkout produces the right incremental
+every time:
+
+```bash
+fiesta-patch pack --client /new-client \
+  --server https://patches.example.com --api-key "$PATCH_API_KEY" \
+  [--base-url https://patches.example.com/] [--overrides /overrides]
+```
+
+It GETs the server's baseline (`patch-manifest.json` — **hashes only, no file
+download**) + current index, diffs `--client` against them, then uploads only the
+new/changed zips + index and advances the server baseline.
+
+**Local / offline flow.** Keep a local baseline and write artifacts to a
+directory — to inspect them, or serve the directory directly without uploads:
+
+```bash
+# baseline = what players have now (run once)
 fiesta-patch seed --client /stock-client --manifest patch-state.json [--include .shn,.txt]
-
-# 2. after producing your updated client files:
-fiesta-patch pack --client /new-client --out /patch-output \
-  --manifest patch-state.json [--base-url https://patches.example.com/] [--overrides /overrides]
-
-# 3a. publish to a running server (build agent / workstation -> live):
+# diff + write patches to /patch-output
+fiesta-patch pack --client /new-client --out /patch-output --manifest patch-state.json [--base-url …] [--overrides …]
+# (optional) push that output to a server later:
 fiesta-patch upload --out /patch-output --server https://patches.example.com --api-key "$PATCH_API_KEY"
+```
 
-# 3b. or reconstruct a fully-patched client offline (CI checks / fresh seed):
+**Reconstruct a client offline** (CI verification / seeding a fresh full download):
+
+```bash
 fiesta-patch snapshot --base /stock-client --patches /patch-output --out /patched-client
 ```
 
-`pack` writes `/patch-output/patches/patch-v<N>.zip`, `patch-master.zip`, and
-`patch-index.json`; `--overrides` files win over `--client` on matching paths.
-`upload` GETs the server's current `patch-index.json`, diffs by SHA-256, and PUTs
-**only the new/changed zips** (a new incremental + the always-refreshed master),
-then the index last — so each publish ships the minimum, and a client polling
-mid-upload never sees an index pointing at a zip that isn't there yet.
+`pack` writes `patches/patch-v<N>.zip` (changed files), refreshes
+`patch-master.zip` (everything) and `patch-index.json`; `--overrides` win over
+`--client`. Both publish and `upload` diff by SHA-256 and push **only the changed
+zips**, index last (so a client polling mid-upload never sees a dangling
+reference).
 
 ## Server (`Fiesta.PatchServer`)
 
@@ -96,10 +115,12 @@ serving is just static `GET`s, and upload is `PUT` with a header.
 
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
-| `GET`  | `/patch-index.json` | none | the manifest (below) |
+| `GET`  | `/patch-index.json` | none | the patch index (schema below) |
 | `GET`  | `/patches/<file>.zip` | none | a patch zip |
-| `PUT`  | `/patch-index.json` | `X-Api-Key` | publish the manifest |
+| `GET`  | `/patch-manifest.json` | none | publishing baseline (`{path: sha256}` of the live client); only the publisher needs it, read-open since it reveals no more than the public master |
+| `PUT`  | `/patch-index.json` | `X-Api-Key` | publish the index |
 | `PUT`  | `/patches/<file>.zip` | `X-Api-Key` | publish a patch zip |
+| `PUT`  | `/patch-manifest.json` | `X-Api-Key` | advance the baseline |
 | `GET`  | `/healthz` | none | liveness |
 
 **`patch-index.json`**

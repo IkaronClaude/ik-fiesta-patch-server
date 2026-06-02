@@ -20,6 +20,7 @@ app.Logger.LogInformation("Uploads: {State}",
     string.IsNullOrEmpty(apiKey) ? "DISABLED (set PATCH_API_KEY to enable)" : "enabled (PUT, X-Api-Key)");
 
 string IndexPath() => Path.Combine(dataDir, "patch-index.json");
+string ManifestPath() => Path.Combine(dataDir, "patch-manifest.json");
 string PatchPath(string file) => Path.Combine(patchesDir, file);
 
 // A safe patch filename: no path separators, no traversal, must be a zip.
@@ -37,6 +38,13 @@ app.MapGet("/patches/{file}", (string file) =>
     IsPatchName(file) && File.Exists(PatchPath(file))
         ? Results.File(PatchPath(file), "application/zip")
         : Results.NotFound());
+
+// Baseline manifest = file->sha256 of the current full client. It's the
+// publishing baseline `fiesta-patch pack --server` diffs against (hashes only,
+// no file download). Read is open (it's no more revealing than the public
+// master zip); only the upload (PUT below) is key-gated. Players never need it.
+app.MapGet("/patch-manifest.json", () =>
+    File.Exists(ManifestPath()) ? Results.File(ManifestPath(), "application/json") : Results.NotFound());
 
 app.MapGet("/healthz", () => Results.Ok("ok"));
 
@@ -70,6 +78,8 @@ app.MapPut("/patches/{file}", (string file, HttpRequest req) =>
     IsPatchName(file) ? SaveAsync(req, PatchPath(file)) : Task.FromResult(Results.BadRequest("invalid patch name")));
 
 app.MapPut("/patch-index.json", (HttpRequest req) => SaveAsync(req, IndexPath()));
+
+app.MapPut("/patch-manifest.json", (HttpRequest req) => SaveAsync(req, ManifestPath()));
 
 app.Run();
 

@@ -256,6 +256,70 @@ public static class PackCommand
     }
 
     /// <summary>
+    /// Server-baseline publish: pack against what's actually live and upload.
+    /// Pulls the server's published baseline (patch-manifest.json — hashes only,
+    /// no file download) and current index, diffs <paramref name="clientDir"/>
+    /// against them, then diff-uploads the new/changed zips + index and advances
+    /// the server baseline. Stateless: needs no local seed/manifest, so a build
+    /// agent with a fresh checkout produces a correct incremental every time.
+    /// </summary>
+    public static async Task<int> PublishAsync(
+        string clientDir, string server, string apiKey,
+        string? overridesDir = null, string? baseUrl = null)
+    {
+        string serverBase = server.TrimEnd('/') + "/";
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+
+        string temp = Path.Combine(Path.GetTempPath(), "fiesta-publish-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            // Prime the temp dir with the server's published baseline + index, so
+            // the existing pack logic diffs against the live state.
+            string manifestPath = Path.Combine(temp, "patch-manifest.json");
+            string indexPath = Path.Combine(temp, "patch-index.json");
+            bool haveBaseline = await TryDownloadAsync(http, serverBase + "patch-manifest.json", manifestPath);
+            await TryDownloadAsync(http, serverBase + "patch-index.json", indexPath);
+            Console.WriteLine(haveBaseline
+                ? "Diffing against the server baseline (patch-manifest.json)."
+                : "No server baseline yet -- first publish (every file is new).");
+
+            var (msg, ver) = await ExecuteAsync(clientDir, temp, manifestPath, overridesDir, baseUrl);
+            Console.WriteLine(msg);
+            if (msg.StartsWith("No changes", StringComparison.Ordinal)) return 0; // nothing to publish
+            if (ver == 0) return 1;                                               // no files / missing dir
+
+            int rc = await UploadCommand.UploadDirAsync(temp, serverBase, apiKey, http);
+            if (rc != 0) return rc;
+
+            // Advance the server baseline so the next publish diffs against this one.
+            await UploadCommand.PutFileAsync(http, serverBase + "patch-manifest.json", manifestPath, apiKey);
+            Console.WriteLine($"Published version {ver} to {serverBase}");
+            return 0;
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch { /* best effort cleanup */ }
+        }
+    }
+
+    private static async Task<bool> TryDownloadAsync(HttpClient http, string url, string dest)
+    {
+        try
+        {
+            using var resp = await http.GetAsync(url);
+            if (!resp.IsSuccessStatusCode) return false;
+            await using var fs = File.Create(dest);
+            await resp.Content.CopyToAsync(fs);
+            return true;
+        }
+        catch (HttpRequestException)
+        {
+            return false; // unreachable now surfaces as a clear error at upload time
+        }
+    }
+
+    /// <summary>
     /// Seed the baseline manifest (version 0) by hashing what players currently
     /// have — the stock client tree at <paramref name="clientDir"/>. The first
     /// <c>pack</c> then includes every file that differs from this baseline

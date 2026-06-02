@@ -5,27 +5,31 @@ namespace Fiesta.PatchPacker;
 /// <summary>
 /// Publishes a `pack` output dir to a running Fiesta.PatchServer, uploading only
 /// what changed: it GETs the server's current patch-index.json, diffs by SHA-256
-/// against the local index, and PUTs just the new/changed zips — then the index
-/// last (so a client polling mid-upload never sees an index pointing at a zip
-/// that isn't there yet). New incrementals and the always-refreshed master get
-/// pushed; unchanged older incrementals are skipped.
+/// against the local index, and PUTs just the new/changed zips (a new
+/// incremental + the always-refreshed master) — then the index last, so a client
+/// polling mid-upload never sees an index pointing at a zip that isn't there yet.
+/// Unchanged older incrementals are skipped. Used by the `upload` command and by
+/// `pack --server` (publish).
 /// </summary>
 public static class UploadCommand
 {
     public static async Task<int> ExecuteAsync(string outDir, string server, string apiKey)
     {
-        string indexPath = Path.Combine(outDir, "patch-index.json");
-        string patchesDir = Path.Combine(outDir, "patches");
-        if (!File.Exists(indexPath))
+        if (!File.Exists(Path.Combine(outDir, "patch-index.json")))
         {
             Console.Error.WriteLine($"No patch-index.json in {outDir} -- run `pack` first.");
             return 1;
         }
-
-        string baseUrl = server.TrimEnd('/') + "/";
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        return await UploadDirAsync(outDir, server.TrimEnd('/') + "/", apiKey, http);
+    }
 
-        // Local index entries (zip name -> sha256), and the server's current set.
+    /// <summary>Diff-upload the zips + index in <paramref name="outDir"/> to <paramref name="baseUrl"/> (trailing slash).</summary>
+    internal static async Task<int> UploadDirAsync(string outDir, string baseUrl, string apiKey, HttpClient http)
+    {
+        string indexPath = Path.Combine(outDir, "patch-index.json");
+        string patchesDir = Path.Combine(outDir, "patches");
+
         var local = ReadEntries(await File.ReadAllTextAsync(indexPath));
         Dictionary<string, string> remote;
         try
@@ -41,7 +45,6 @@ public static class UploadCommand
             return 1;
         }
 
-        // Upload a zip only if the server lacks it or has a different SHA-256.
         var changed = local
             .Where(kv => !remote.TryGetValue(kv.Key, out string? s)
                          || !string.Equals(s, kv.Value, StringComparison.OrdinalIgnoreCase))
@@ -59,10 +62,9 @@ public static class UploadCommand
                     Console.Error.WriteLine($"  WARN: index references {name} but {file} is missing -- skipping.");
                     continue;
                 }
-                await PutAsync(http, baseUrl + "patches/" + name, file, apiKey);
+                await PutFileAsync(http, baseUrl + "patches/" + name, file, apiKey);
             }
-            // Index last.
-            await PutAsync(http, baseUrl + "patch-index.json", indexPath, apiKey);
+            await PutFileAsync(http, baseUrl + "patch-index.json", indexPath, apiKey); // index last
         }
         catch (HttpRequestException ex)
         {
@@ -78,6 +80,17 @@ public static class UploadCommand
             $"Uploaded {changed.Count} changed zip(s) + patch-index.json to {baseUrl} "
             + $"({skipped} unchanged skipped).");
         return 0;
+    }
+
+    internal static async Task PutFileAsync(HttpClient http, string url, string file, string apiKey)
+    {
+        await using var stream = File.OpenRead(file);
+        using var content = new StreamContent(stream);
+        using var req = new HttpRequestMessage(HttpMethod.Put, url) { Content = content };
+        req.Headers.Add("X-Api-Key", apiKey);
+        using var resp = await http.SendAsync(req);
+        resp.EnsureSuccessStatusCode();
+        Console.WriteLine($"  PUT {Path.GetFileName(file)} -> {url}  ({(int)resp.StatusCode})");
     }
 
     /// <summary>zip filename -> sha256, for every entry (patches[] + masterPatch) in an index.</summary>
@@ -99,21 +112,9 @@ public static class UploadCommand
         if (entry.TryGetProperty("url", out JsonElement url) && url.ValueKind == JsonValueKind.String
             && entry.TryGetProperty("sha256", out JsonElement sha) && sha.ValueKind == JsonValueKind.String)
         {
-            // url may be relative ("patches/patch-v7.zip") or absolute -- key by file name.
             string name = Path.GetFileName(url.GetString()!.Replace('\\', '/'));
             if (!string.IsNullOrEmpty(name))
                 map[name] = sha.GetString()!;
         }
-    }
-
-    private static async Task PutAsync(HttpClient http, string url, string file, string apiKey)
-    {
-        await using var stream = File.OpenRead(file);
-        using var content = new StreamContent(stream);
-        using var req = new HttpRequestMessage(HttpMethod.Put, url) { Content = content };
-        req.Headers.Add("X-Api-Key", apiKey);
-        using var resp = await http.SendAsync(req);
-        resp.EnsureSuccessStatusCode();
-        Console.WriteLine($"  PUT {Path.GetFileName(file)} -> {url}  ({(int)resp.StatusCode})");
     }
 }

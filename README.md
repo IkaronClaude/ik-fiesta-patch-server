@@ -5,10 +5,10 @@ a directory of client files into incremental patch zips + a manifest, and a tiny
 **server** that hosts them over HTTP. Plus the player-side **patcher** scripts.
 
 It's **content-agnostic** — it diffs whatever files you point it at, so it works
-on any client file tree (a `mimir build` output, or raw client files), not just
-[Mimir](https://github.com/IkaronClaude/ProjectMimir) projects. (The packer was
-split out of Mimir; `mimir build` output is byte-equivalent to import input, so
-there was never anything Mimir-specific about it.)
+on any client file tree (a `fiesta build` output, or raw client files), not just
+[ik-fiesta-collab](https://github.com/IkaronClaude/ik-fiesta-collab) projects. (The packer was
+split out of ik-fiesta-collab; `fiesta build` output is byte-equivalent to import input, so
+there was never anything tool-specific about it.)
 
 ## Layout
 
@@ -23,7 +23,7 @@ Dockerfile.windows        Windows server image (Server Core + serve-patches.ps1)
 ## How patching works
 
 1. **seed** once: record hashes of what players currently have (the stock client).
-2. **build/produce** your updated client files (e.g. `mimir build`).
+2. **build/produce** your updated client files (e.g. `fiesta build`).
 3. **pack**: diff the updated files against the manifest → write an incremental
    `patch-v<N>.zip` (changed files only), refresh `patch-master.zip` (everything),
    update `patch-index.json`, and advance the manifest.

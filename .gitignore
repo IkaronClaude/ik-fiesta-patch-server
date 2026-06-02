@@ -431,19 +431,15 @@ Desktop.ini
 tests/**/TestData/*.shn
 !tests/**/TestData/.gitkeep
 
-# Mimir test projects and build artifacts (contain copyrighted game data)
-test-project/
-build-output/
-build/
-reimport-project/
-types.txt
+# Packer state + output (not committed; may contain copyrighted client data)
+.patch-manifest.json
+patch-output/
+patches/
+patch-index.json
 
-# Pack manifest (project-specific state, tracks file hashes between packs)
-.mimir-pack-manifest.json
+# Player-side version file (created in the player's client dir, not here)
+.fiesta-version
 
-# Docker deploy — server binaries (copyrighted, not in repo)
-deploy/server-files/
-
-# Mimir deploy secrets (local secret values — never commit)
-# .mimir-deploy.secret-keys IS committed (lists which secrets are required)
-.mimir-deploy.secrets
+# Local test client trees
+test-client/
+new-client/

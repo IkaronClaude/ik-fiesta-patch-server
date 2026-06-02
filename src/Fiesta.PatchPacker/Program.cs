@@ -76,8 +76,8 @@ static void Usage() => Console.WriteLine(
 
 Diffs a directory of current client files against a baseline manifest and emits
 incremental patch zips + a master zip + patch-index.json, ready to serve. It is
-content-agnostic: it works on any client file tree (a `mimir build` output, or
-raw client files), not just Mimir projects.
+content-agnostic: it works on any client file tree (a `fiesta build` output, or
+raw client files), not just ik-fiesta-collab projects.
 
 USAGE
   fiesta-patch seed --client <dir> --manifest <file> [--include .shn,.txt]

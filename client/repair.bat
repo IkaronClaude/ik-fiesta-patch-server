@@ -1,6 +1,6 @@
 @echo off
 :: ================================================================
-:: Mimir Client Repair  --  re-downloads all client files.
+:: Fiesta Client Repair  --  re-downloads all client files.
 :: Use this if your client is broken, corrupted, or too old to patch.
 :: Requires patch.bat in the same folder.
 :: ================================================================
@@ -10,7 +10,7 @@ if not exist "%~dp0patch.bat" (
     exit /b 1
 )
 
-set "VERSION_FILE=%~dp0.mimir-version"
+set "VERSION_FILE=%~dp0.fiesta-version"
 echo -1 > "%VERSION_FILE%"
 echo Repair mode set. Forcing full client re-download...
 echo.

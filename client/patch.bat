@@ -1,15 +1,15 @@
 @echo off
 setlocal
 :: ================================================================
-:: Mimir Client Patcher  --  double-click to update your client.
+:: Fiesta Client Patcher  --  double-click to update your client.
 :: Edit patcher.config to set your patch server URL.
 :: ================================================================
-set "MIMIR_SELF=%~f0"
-set "MIMIR_CLIENT=%~dp0"
-if "%MIMIR_CLIENT:~-1%"=="\" set "MIMIR_CLIENT=%MIMIR_CLIENT:~0,-1%"
+set "FIESTA_SELF=%~f0"
+set "FIESTA_CLIENT=%~dp0"
+if "%FIESTA_CLIENT:~-1%"=="\" set "FIESTA_CLIENT=%FIESTA_CLIENT:~0,-1%"
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$s=[IO.File]::ReadAllText($env:MIMIR_SELF);" ^
+    "$s=[IO.File]::ReadAllText($env:FIESTA_SELF);" ^
     "$p=$s.Substring($s.LastIndexOf('<#')+2);" ^
     "$p=$p.Substring(0,$p.IndexOf('#>'));" ^
     "Invoke-Expression $p"
@@ -22,7 +22,7 @@ exit /b
 
 <#
 $ErrorActionPreference = 'Stop'
-$configPath = Join-Path (Split-Path -Parent $env:MIMIR_SELF) 'patcher.config'
+$configPath = Join-Path (Split-Path -Parent $env:FIESTA_SELF) 'patcher.config'
 if (-not (Test-Path $configPath)) {
     Write-Host "ERROR: patcher.config not found at $configPath" -ForegroundColor Red; exit 1
 }
@@ -34,15 +34,15 @@ if (-not $patchUrl) {
     Write-Host "ERROR: PatchUrl not set in patcher.config" -ForegroundColor Red; exit 1
 }
 $patchUrl = $patchUrl.TrimEnd('/') + '/'
-$clientDir = $env:MIMIR_CLIENT
+$clientDir = $env:FIESTA_CLIENT
 
-Write-Host 'Mimir Client Patcher'
+Write-Host 'Fiesta Client Patcher'
 Write-Host "  Server: $patchUrl"
 Write-Host "  Folder: $clientDir"
 Write-Host ''
 
 if (-not (Test-Path $clientDir)) { New-Item -ItemType Directory $clientDir -Force | Out-Null }
-$versionFile = Join-Path $clientDir '.mimir-version'
+$versionFile = Join-Path $clientDir '.fiesta-version'
 $currentVersion = 0
 if (Test-Path $versionFile) { $currentVersion = [int](Get-Content $versionFile -Raw).Trim() }
 Write-Host "Current version: $currentVersion"
@@ -61,7 +61,7 @@ if (($null -ne $master) -and ($currentVersion -lt ($minVer - 1))) {
     $masterUrl = $master.url
     if ($masterUrl -notmatch '^https?://') { $masterUrl = "${patchUrl}${masterUrl}" }
     Write-Host "  $($master.fileCount) files  $([math]::Round($master.sizeBytes / 1MB, 1)) MB"
-    $tmp = Join-Path $env:TEMP 'mimir-master.zip'
+    $tmp = Join-Path $env:TEMP 'fiesta-master.zip'
     try   { Invoke-WebRequest -Uri $masterUrl -OutFile $tmp -UseBasicParsing }
     catch { Write-Host "ERROR: Download failed: $_" -ForegroundColor Red; exit 1 }
     if ((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower() -ne $master.sha256) {
@@ -89,7 +89,7 @@ foreach ($patch in $patches) {
     $url = $patch.url
     if ($url -notmatch '^https?://') { $url = "${patchUrl}${url}" }
     Write-Host "  v$($patch.version): $($patch.fileCount) files  $([math]::Round($patch.sizeBytes / 1KB, 1)) KB"
-    $tmp = Join-Path $env:TEMP "mimir-patch-$($patch.version).zip"
+    $tmp = Join-Path $env:TEMP "fiesta-patch-$($patch.version).zip"
     try   { Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing }
     catch { Write-Host "  ERROR: Download failed: $_" -ForegroundColor Red; exit 1 }
     if ((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower() -ne $patch.sha256) {

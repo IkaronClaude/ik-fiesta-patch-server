@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace Fiesta.PatchPacker;
 
 /// <summary>
-/// Tracks file hashes from the last pack, stored as .mimir-pack-manifest-{env}.json in the project dir.
+/// Tracks file hashes from the last pack, stored as .patch-manifest.json in the project dir.
 /// </summary>
 public sealed class PackManifest
 {
@@ -76,7 +76,7 @@ public static class PackCommand
     };
 
     /// <param name="clientDir">Directory of the current client files to publish
-    /// (e.g. a `mimir build` output dir, or any client file tree — the packer is
+    /// (e.g. a `fiesta build` output dir, or any client file tree — the packer is
     /// content-agnostic and diffs whatever is here).</param>
     /// <param name="outputDir">Where patches/ and patch-index.json are written.</param>
     /// <param name="manifestPath">JSON manifest of the last-packed hashes; read to

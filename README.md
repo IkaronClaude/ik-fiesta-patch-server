@@ -13,7 +13,7 @@ there was never anything tool-specific about it.)
 ## Layout
 
 ```
-src/Fiesta.PatchPacker/   the `fiesta-patch` CLI (.NET, no deps) — seed + pack
+src/Fiesta.PatchPacker/   the `fiesta-patch` CLI (.NET, no deps) — seed + pack + snapshot
 server/serve-patches.ps1  tiny HTTP file server (used by the Windows image)
 client/                   player-side patcher: patch.bat, repair.bat, patcher.config
 Dockerfile                Linux server image (nginx)
@@ -48,6 +48,21 @@ fiesta-patch pack --client /new-client --out /patch-output \
 
 `pack` writes `/patch-output/patches/patch-v<N>.zip`, `patch-master.zip`, and
 `patch-index.json`. `--overrides` files win over `--client` on matching paths.
+
+### Reconstruct a patched client (offline)
+
+`snapshot` is the consumer side of `pack` — the offline twin of the player
+patcher. Given a base client and a `pack` output dir, it applies every patch in
+order to produce a fully-patched client (handy for CI verification or seeding a
+fresh full download):
+
+```bash
+fiesta-patch snapshot --base /stock-client --patches /patch-output --out /patched-client
+```
+
+It reads `patch-index.json` + `patches/`, copies `--base`, applies each patch
+into `--out`, and reports the resulting version — exiting non-zero if any patch
+in the chain is missing.
 
 ## Server
 

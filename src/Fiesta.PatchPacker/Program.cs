@@ -59,6 +59,13 @@ try
                 $"{r.MissingPatches} missing -> {outDir}");
             return r.MissingPatches > 0 ? 1 : 0;
         }
+        case "upload":
+        {
+            var outDir = Req("--out");
+            var server = Req("--server");
+            var apiKey = Req("--api-key");
+            return await UploadCommand.ExecuteAsync(outDir, server, apiKey);
+        }
         default:
             Console.Error.WriteLine($"fiesta-patch: unknown command '{command}'");
             Usage();
@@ -84,6 +91,7 @@ USAGE
   fiesta-patch pack --client <dir> --out <dir> [--manifest <file>]
                     [--overrides <dir>] [--base-url <url>]
   fiesta-patch snapshot --base <dir> --patches <dir> --out <dir>
+  fiesta-patch upload --out <dir> --server <url> --api-key <key>
 
 COMMANDS
   seed   Establish the baseline (version 0) = what players currently have (the
@@ -100,6 +108,11 @@ COMMANDS
   snapshot  Reconstruct a fully-patched client: copy --base, then apply every
             patch in --patches (patch-index.json + patches/) into --out. The
             consumer side of pack; the offline twin of the player patcher.
+
+  upload    Push a pack output dir to a running Fiesta.PatchServer: PUTs each
+            patches/*.zip then patch-index.json (index last). Authenticated with
+            --api-key (the server's PATCH_API_KEY). Lets you build/pack on a
+            workstation or build agent and publish to the live server.
 
 SERVE / CLIENT
   server/  — a tiny HTTP server (Windows PowerShell / Dockerfile) that serves the

@@ -1,5 +1,9 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Fiesta.PatchPacker/Fiesta.PatchPacker.csproj" />
+    <Project Path="src/Fiesta.PatchClient/Fiesta.PatchClient.csproj" />
+    <Project Path="src/Fiesta.PatchClient.Gui/Fiesta.PatchClient.Gui.csproj" />
+    <Project Path="src/Fiesta.PatchClient.Native/Fiesta.PatchClient.Native.csproj" />
+    <Project Path="src/Fiesta.PatchServer/Fiesta.PatchServer.csproj" />
   </Folder>
 </Solution>

@@ -8,17 +8,29 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # windows-latest: the example patcher is WinForms (net10.0-windows), and the
+    # native C DLL needs the MSVC toolchain (present on the Windows runner, with
+    # vswhere on PATH so NativeAOT's linker resolves).
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet restore ik-fiesta-patch-server.slnx
-      - run: dotnet build ik-fiesta-patch-server.slnx --no-restore --configuration Release
+      - name: Build solution
+        run: dotnet build ik-fiesta-patch-server.slnx --configuration Release
+      - name: Publish native C DLL
+        run: dotnet publish src/Fiesta.PatchClient.Native/Fiesta.PatchClient.Native.csproj -r win-x64 -c Release
+      - name: Upload native C DLL + header
+        uses: actions/upload-artifact@v4
+        with:
+          name: fiesta_patch-native-win-x64
+          path: |
+            src/Fiesta.PatchClient.Native/bin/Release/net10.0/win-x64/publish/fiesta_patch.dll
+            src/Fiesta.PatchClient.Native/bin/Release/net10.0/win-x64/publish/fiesta_patch.h
 
   image:
-    # Build + push the Linux (nginx) server image to GHCR on pushes to main.
+    # Build + push the Linux server image to GHCR on pushes to main.
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

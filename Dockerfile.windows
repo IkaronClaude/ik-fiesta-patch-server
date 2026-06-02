@@ -1,9 +1,21 @@
-# ik-fiesta-patch-server — Windows patch server (Server Core + PowerShell).
-# Serves C:\patches over HTTP via serve-patches.ps1. Mount your output at runtime:
-#   docker run -p 80:80 -v C:\path\to\patch-output:C:\patches ik-fiesta-patch-server
-FROM mcr.microsoft.com/windows/servercore:ltsc2022
-SHELL ["powershell", "-Command", "$ErrorActionPreference = 'Stop';"]
-RUN New-Item -ItemType Directory -Path C:\patches -Force | Out-Null
-COPY server/serve-patches.ps1 C:/serve-patches.ps1
+# ik-fiesta-patch-server -- Windows patch server (serve + authenticated upload).
+#
+# Same Fiesta.PatchServer app as the Linux image, on Windows containers. Mount
+# your data dir at C:\patches and set PATCH_API_KEY to allow `fiesta-patch
+# upload`:
+#   docker run -p 80:80 -e PATCH_API_KEY=secret `
+#       -v C:\path\to\patch-output:C:\patches ik-fiesta-patch-server
+# Leave PATCH_API_KEY unset for a serve-only (read-only) deployment.
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0-windowsservercore-ltsc2022 AS build
+WORKDIR C:\src
+COPY . .
+RUN dotnet publish src\Fiesta.PatchServer\Fiesta.PatchServer.csproj -c Release -o C:\app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-windowsservercore-ltsc2022
+WORKDIR C:\app
+COPY --from=build C:\app .
+ENV PATCH_DIR=C:\patches
+ENV ASPNETCORE_HTTP_PORTS=80
 EXPOSE 80
-CMD ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\serve-patches.ps1"]
+ENTRYPOINT ["dotnet", "Fiesta.PatchServer.dll"]

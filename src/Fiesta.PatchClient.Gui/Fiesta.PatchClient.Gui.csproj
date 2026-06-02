@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- WinForms needs the Windows-flavoured TFM (overrides Directory.Build.props). -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>FiestaPatcher</AssemblyName>
+    <RootNamespace>FiestaPatcher</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fiesta.PatchClient\Fiesta.PatchClient.csproj" />
+  </ItemGroup>
+
+</Project>

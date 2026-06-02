@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Fiesta.PatchClient.Native</RootNamespace>
+
+    <!-- NativeAOT shared library: produces a native, C-ABI DLL (fiesta_patch.dll
+         / libfiesta_patch.so) any C/C++/Delphi launcher can load. Build with:
+           dotnet publish -r win-x64 -c Release   (or linux-x64) -->
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <AssemblyName>fiesta_patch</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Fiesta.PatchClient\Fiesta.PatchClient.csproj" />
+  </ItemGroup>
+
+  <!-- Ship the C header next to the built DLL. -->
+  <ItemGroup>
+    <None Include="fiesta_patch.h" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

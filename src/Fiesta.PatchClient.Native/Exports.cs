@@ -13,7 +13,7 @@ namespace Fiesta.PatchClient.Native;
 internal static unsafe class Exports
 {
     [UnmanagedCallersOnly(EntryPoint = "fiesta_patch_update", CallConvs = new[] { typeof(CallConvCdecl) })]
-    public static int Update(byte* baseUrl, byte* clientDir, int repair, void* progressCb, void* user)
+    public static int Update(byte* baseUrl, byte* clientDir, int mode, void* progressCb, void* user)
     {
         try
         {
@@ -22,13 +22,21 @@ internal static unsafe class Exports
             if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(dir))
                 return -2;
 
+            // mode: 0 = update, 1 = light repair, 2 = full repair.
+            RepairMode repair = mode switch
+            {
+                1 => RepairMode.Light,
+                2 => RepairMode.Full,
+                _ => RepairMode.None,
+            };
+
             IProgress<PatchProgress>? progress = progressCb != null
                 ? new NativeProgress(
                     (delegate* unmanaged[Cdecl]<byte*, long, long, byte*, void*, void>)progressCb, user)
                 : null;
 
             PatchResult result = new PatchClient()
-                .UpdateAsync(new PatchClientOptions { BaseUrl = url, ClientDir = dir, Repair = repair != 0 }, progress)
+                .UpdateAsync(new PatchClientOptions { BaseUrl = url, ClientDir = dir, Repair = repair }, progress)
                 .GetAwaiter().GetResult();
 
             return result.Outcome switch

@@ -1,7 +1,8 @@
-src/
-client/
+# Build artifacts (regenerated inside the image)
 **/bin/
 **/obj/
+# Not needed to build the server image
+client/
 .git/
 .github/
 *.md

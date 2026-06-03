@@ -24,6 +24,7 @@ internal sealed class MainForm : Form
     private readonly TextBox _log;
     private readonly Button _update;
     private readonly Button _repair;
+    private readonly Button _repairFull;
 
     public MainForm()
     {
@@ -42,21 +43,24 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Bottom, Height = 44, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6),
         };
-        _update = new Button { Text = "Update", Width = 110, Height = 30 };
-        _repair = new Button { Text = "Repair", Width = 110, Height = 30 };
-        _update.Click += async (_, _) => await RunAsync(repair: false);
-        _repair.Click += async (_, _) => await RunAsync(repair: true);
+        _update = new Button { Text = "Update", Width = 100, Height = 30 };
+        _repair = new Button { Text = "Repair", Width = 100, Height = 30 };
+        _repairFull = new Button { Text = "Repair (Full)", Width = 110, Height = 30 };
+        _update.Click += async (_, _) => await RunAsync(RepairMode.None);
+        _repair.Click += async (_, _) => await RunAsync(RepairMode.Light);
+        _repairFull.Click += async (_, _) => await RunAsync(RepairMode.Full);
         buttons.Controls.Add(_update);
         buttons.Controls.Add(_repair);
+        buttons.Controls.Add(_repairFull);
 
         Controls.Add(_log);
         Controls.Add(buttons);
         Controls.Add(_bar);
     }
 
-    private async Task RunAsync(bool repair)
+    private async Task RunAsync(RepairMode mode)
     {
-        _update.Enabled = _repair.Enabled = false;
+        _update.Enabled = _repair.Enabled = _repairFull.Enabled = false;
         _bar.Style = ProgressBarStyle.Marquee;
         try
         {
@@ -69,7 +73,12 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            Append(repair ? "Repairing (full re-download)..." : "Checking for updates...");
+            Append(mode switch
+            {
+                RepairMode.Full => "Full repair — re-downloading the client...",
+                RepairMode.Light => "Repair — re-applying recent patches...",
+                _ => "Checking for updates...",
+            });
             Append($"  Server: {baseUrl}");
             Append($"  Folder: {exeDir}");
 
@@ -86,7 +95,7 @@ internal sealed class MainForm : Form
 
             var client = new PatchClient();
             PatchResult result = await client.UpdateAsync(
-                new PatchClientOptions { BaseUrl = baseUrl, ClientDir = exeDir, Repair = repair },
+                new PatchClientOptions { BaseUrl = baseUrl, ClientDir = exeDir, Repair = mode },
                 progress);
 
             _bar.Style = ProgressBarStyle.Continuous;
@@ -100,7 +109,7 @@ internal sealed class MainForm : Form
         finally
         {
             _bar.Style = ProgressBarStyle.Continuous;
-            _update.Enabled = _repair.Enabled = true;
+            _update.Enabled = _repair.Enabled = _repairFull.Enabled = true;
         }
     }
 

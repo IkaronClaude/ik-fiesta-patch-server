@@ -13,8 +13,14 @@ public sealed class PackManifest
     [JsonPropertyName("version")]
     public int Version { get; set; }
 
+    /// <summary>Current full client: relative path → sha256. The diff baseline.</summary>
     [JsonPropertyName("files")]
     public Dictionary<string, string> Files { get; set; } = new();
+
+    /// <summary>Every file changed since v0 (cumulative). The master = these, at
+    /// current content — a catch-up patch over an existing client, not the whole client.</summary>
+    [JsonPropertyName("touched")]
+    public List<string> Touched { get; set; } = new();
 }
 
 /// <summary>
@@ -140,6 +146,13 @@ public static class PackCommand
 
         changedFiles.Sort(StringComparer.OrdinalIgnoreCase);
 
+        // Cumulative touched set: every file changed since v0. The master is built
+        // from these (at current content), so it's a catch-up patch over an
+        // existing client -- not the whole client (that's the server's /download).
+        var touched = new SortedSet<string>(
+            previousManifest?.Touched ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var f in changedFiles) touched.Add(f);
+
         // Step 5: Determine version
         var nextVersion = (previousManifest?.Version ?? 0) + 1;
 
@@ -166,12 +179,17 @@ public static class PackCommand
             }
         }
 
-        // Step 6b: Create/overwrite master patch (all current files, always at latest version)
+        // Step 6b: Create/overwrite the master = cumulative touched files at current
+        // content (skipping any since-deleted ones). A player with an existing
+        // client applies this to catch up in one shot; brand-new players get the
+        // full client from the server's /download instead.
+        var masterFiles = touched.Where(currentFiles.ContainsKey)
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
         var masterZipPath = Path.Combine(patchesDir, "patch-master.zip");
         if (File.Exists(masterZipPath)) File.Delete(masterZipPath);
         using (var masterZip = ZipFile.Open(masterZipPath, ZipArchiveMode.Create))
         {
-            foreach (var relPath in currentFiles.Keys.OrderBy(f => f))
+            foreach (var relPath in masterFiles)
                 masterZip.CreateEntryFromFile(currentFiles[relPath].sourcePath, relPath);
         }
         var masterHash = await HashFileAsync(masterZipPath);
@@ -220,7 +238,7 @@ public static class PackCommand
             Version   = nextVersion,
             Url       = masterUrl,
             Sha256    = masterHash,
-            FileCount = currentFiles.Count,
+            FileCount = masterFiles.Count,
             SizeBytes = masterSize
         };
 
@@ -248,7 +266,8 @@ public static class PackCommand
         var newManifest = new PackManifest
         {
             Version = nextVersion,
-            Files = currentFiles.ToDictionary(kv => kv.Key, kv => kv.Value.hash)
+            Files = currentFiles.ToDictionary(kv => kv.Key, kv => kv.Value.hash),
+            Touched = touched.ToList()
         };
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(newManifest, JsonOptions));
 
@@ -265,10 +284,16 @@ public static class PackCommand
     /// </summary>
     public static async Task<int> PublishAsync(
         string clientDir, string server, string apiKey,
-        string? overridesDir = null, string? baseUrl = null)
+        string? overridesDir = null, string? baseUrl = null, bool uploadFullClient = true)
     {
+        if (!Directory.Exists(clientDir))
+        {
+            Console.Error.WriteLine($"Client directory does not exist: {clientDir}");
+            return 1;
+        }
+
         string serverBase = server.TrimEnd('/') + "/";
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
 
         string temp = Path.Combine(Path.GetTempPath(), "fiesta-publish-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
@@ -280,10 +305,32 @@ public static class PackCommand
             string indexPath = Path.Combine(temp, "patch-index.json");
             bool haveBaseline = await TryDownloadAsync(http, serverBase + "patch-manifest.json", manifestPath);
             await TryDownloadAsync(http, serverBase + "patch-index.json", indexPath);
-            Console.WriteLine(haveBaseline
-                ? "Diffing against the server baseline (patch-manifest.json)."
-                : "No server baseline yet -- first publish (every file is new).");
 
+            if (!haveBaseline)
+            {
+                // First publish = SEED. Record the full client as the v0 baseline and
+                // publish it once as the downloadable full client; no patches yet.
+                // New players grab /download, then patch up from v0.
+                int seeded = await SeedBaselineAsync(clientDir, manifestPath);
+                await File.WriteAllTextAsync(indexPath, JsonSerializer.Serialize(new PatchIndex(), JsonOptions));
+                await UploadCommand.PutFileAsync(http, serverBase + "patch-index.json", indexPath, apiKey);
+                await UploadCommand.PutFileAsync(http, serverBase + "patch-manifest.json", manifestPath, apiKey);
+                Console.WriteLine($"Seeded baseline v0 ({seeded} files); no patches yet.");
+                if (uploadFullClient)
+                {
+                    string clientZip = Path.Combine(temp, "full-client.zip");
+                    ZipFile.CreateFromDirectory(clientDir, clientZip);
+                    await UploadCommand.PutFileAsync(http, serverBase + "download", clientZip, apiKey);
+                    Console.WriteLine("Published the full client to /download.");
+                }
+                else
+                {
+                    Console.WriteLine("Skipped the full-client upload (--no-full-client) -- set FULL_CLIENT_URL on the server for /download.");
+                }
+                return 0;
+            }
+
+            Console.WriteLine("Diffing against the server baseline (patch-manifest.json).");
             var (msg, ver) = await ExecuteAsync(clientDir, temp, manifestPath, overridesDir, baseUrl);
             Console.WriteLine(msg);
             if (msg.StartsWith("No changes", StringComparison.Ordinal)) return 0; // nothing to publish

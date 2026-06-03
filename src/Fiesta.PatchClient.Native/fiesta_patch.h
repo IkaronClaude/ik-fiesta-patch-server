@@ -26,17 +26,19 @@ typedef void (*fiesta_patch_progress)(const char *phase,
 
 /*
  * Bring `client_dir` up to date from `base_url` (which serves patch-index.json).
- *   repair: non-zero forces a full re-download from the master patch.
- *   cb:     may be NULL.
+ *   mode: 0 = update (apply missing patches)
+ *         1 = light repair (re-apply master + newer patches; fixes a half-applied patch)
+ *         2 = full repair (re-download the whole client from /download, then catch up)
+ *   cb:   may be NULL.
  * Returns:
  *    0  already up to date
- *    1  updated
+ *    1  updated / repaired
  *   -1  error (network, hash mismatch, bad index, ...)
  *   -2  invalid arguments (null/empty base_url or client_dir)
  */
 int fiesta_patch_update(const char *base_url,
                         const char *client_dir,
-                        int repair,
+                        int mode,
                         fiesta_patch_progress cb,
                         void *user);
 

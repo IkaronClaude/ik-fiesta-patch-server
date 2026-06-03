@@ -4,6 +4,19 @@ using System.Text.Json;
 
 namespace Fiesta.PatchClient;
 
+/// <summary>How to bring the client up to date.</summary>
+public enum RepairMode
+{
+    /// <summary>Normal: apply the incrementals the client is missing (or the master if too far behind).</summary>
+    None,
+    /// <summary>Light repair: re-apply the master + any newer incrementals over the current client,
+    /// regardless of its recorded version — fixes a half-applied/corrupted patch cheaply (touched files only).</summary>
+    Light,
+    /// <summary>Full repair: re-download the whole client from <c>/download</c>, then bring it current.
+    /// Last resort; far larger than light.</summary>
+    Full,
+}
+
 /// <summary>What to patch and where from.</summary>
 public sealed record PatchClientOptions
 {
@@ -16,8 +29,8 @@ public sealed record PatchClientOptions
     /// <summary>Version-tracking file inside <see cref="ClientDir"/>.</summary>
     public string VersionFileName { get; init; } = ".fiesta-version";
 
-    /// <summary>Force a full re-download from the master (repair), ignoring the current version.</summary>
-    public bool Repair { get; init; }
+    /// <summary>Update vs light/full repair. Default = normal update.</summary>
+    public RepairMode Repair { get; init; } = RepairMode.None;
 }
 
 public enum PatchOutcome { UpToDate, Updated, Failed }
@@ -65,24 +78,43 @@ public sealed class PatchClient
         Directory.CreateDirectory(options.ClientDir);
         string versionFile = Path.Combine(options.ClientDir, options.VersionFileName);
 
-        int current = options.Repair ? -1 : ReadVersion(versionFile);
-        Report(progress, "check", 0, 0, $"Current version: {current}");
-
         string indexJson = await _http.GetStringAsync(baseUrl + "patch-index.json", ct).ConfigureAwait(false);
         PatchIndex index = JsonSerializer.Deserialize(indexJson, PatchJsonContext.Default.PatchIndex)
             ?? throw new InvalidDataException("patch-index.json was empty or invalid.");
 
+        // Full repair: pull the whole client from /download first (HttpClient
+        // follows the 302 if the server redirects), then fall through to the
+        // master re-apply so it ends up current regardless of /download's age.
+        if (options.Repair == RepairMode.Full)
+        {
+            Report(progress, "download", 0, 0, "Downloading the full client from /download...");
+            await DownloadFullClientAsync(baseUrl, options.ClientDir, ct).ConfigureAwait(false);
+        }
+
+        // Light/Full repair: force-reapply the master + any newer incrementals over
+        // the client, regardless of its recorded version (fixes a half-applied patch).
+        if (options.Repair is RepairMode.Light or RepairMode.Full)
+        {
+            await ReapplyAsync(baseUrl, index, options.ClientDir, progress, ct).ConfigureAwait(false);
+            WriteVersion(versionFile, index.LatestVersion);
+            return new PatchResult(PatchOutcome.Updated, -1, index.LatestVersion,
+                $"Repaired to version {index.LatestVersion}.");
+        }
+
+        // Normal update.
+        int current = ReadVersion(versionFile);
+        Report(progress, "check", 0, 0, $"Current version: {current}");
         int minVer = index.MinIncrementalVersion;
 
-        // Too far behind (or repair) -> full master.
+        // Too far behind for the kept incrementals -> catch up via the master.
         if (index.MasterPatch is { } master && current < minVer - 1)
         {
             Report(progress, "master", 0, master.SizeBytes,
-                $"Downloading full client v{master.Version} ({master.FileCount} files).");
+                $"Catching up via master v{master.Version} ({master.FileCount} files).");
             await DownloadVerifyExtractAsync(baseUrl, master, options.ClientDir, progress, ct).ConfigureAwait(false);
             WriteVersion(versionFile, master.Version);
             return new PatchResult(PatchOutcome.Updated, Math.Max(current, 0), master.Version,
-                $"Reinstalled full client at version {master.Version}.");
+                $"Caught up to version {master.Version}.");
         }
 
         if (current >= index.LatestVersion)
@@ -100,6 +132,45 @@ public sealed class PatchClient
 
         return new PatchResult(PatchOutcome.Updated, current, index.LatestVersion,
             $"Updated to version {index.LatestVersion}.");
+    }
+
+    // Light/Full repair: re-apply the master (cumulative touched files) + any
+    // incrementals newer than it, over the client dir.
+    private async Task ReapplyAsync(
+        string baseUrl, PatchIndex index, string clientDir, IProgress<PatchProgress>? progress, CancellationToken ct)
+    {
+        if (index.MasterPatch is not { } master)
+            return; // only a seed so far -> the client IS the full client at v0; nothing to re-apply.
+
+        Report(progress, "master", 0, master.SizeBytes,
+            $"Re-applying master v{master.Version} ({master.FileCount} files).");
+        await DownloadVerifyExtractAsync(baseUrl, master, clientDir, progress, ct).ConfigureAwait(false);
+
+        foreach (PatchEntry patch in index.Patches.Where(p => p.Version > master.Version).OrderBy(p => p.Version))
+        {
+            Report(progress, "patch", patch.Version, 0, $"Applying patch v{patch.Version}.");
+            await DownloadVerifyExtractAsync(baseUrl, patch, clientDir, progress, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task DownloadFullClientAsync(string baseUrl, string clientDir, CancellationToken ct)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), $"fiesta-fullclient-{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (var resp = await _http.GetAsync(baseUrl + "download", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            {
+                resp.EnsureSuccessStatusCode();
+                await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                await using var dst = File.Create(tmp);
+                await src.CopyToAsync(dst, ct).ConfigureAwait(false);
+            }
+            ZipFile.ExtractToDirectory(tmp, clientDir, overwriteFiles: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 
     private async Task DownloadVerifyExtractAsync(

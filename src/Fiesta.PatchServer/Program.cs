@@ -14,6 +14,9 @@ string dataDir = Environment.GetEnvironmentVariable("PATCH_DIR") is { Length: > 
 string patchesDir = Path.Combine(dataDir, "patches");
 Directory.CreateDirectory(patchesDir);
 string? apiKey = Environment.GetEnvironmentVariable("PATCH_API_KEY");
+// Optional external location of the full client (CDN / file host). If set,
+// GET /download 302-redirects here when no full-client zip is hosted locally.
+string? fullClientUrl = Environment.GetEnvironmentVariable("FULL_CLIENT_URL");
 
 app.Logger.LogInformation("Patch dir: {Dir}", dataDir);
 app.Logger.LogInformation("Uploads: {State}",
@@ -21,6 +24,7 @@ app.Logger.LogInformation("Uploads: {State}",
 
 string IndexPath() => Path.Combine(dataDir, "patch-index.json");
 string ManifestPath() => Path.Combine(dataDir, "patch-manifest.json");
+string FullClientPath() => Path.Combine(dataDir, "full-client.zip");
 string PatchPath(string file) => Path.Combine(patchesDir, file);
 
 // A safe patch filename: no path separators, no traversal, must be a zip.
@@ -38,6 +42,17 @@ app.MapGet("/patches/{file}", (string file) =>
     IsPatchName(file) && File.Exists(PatchPath(file))
         ? Results.File(PatchPath(file), "application/zip")
         : Results.NotFound());
+
+// Full client for new players (NOT the master -- the master is only the touched
+// files). Serves the hosted full-client zip if one was uploaded (PUT /download),
+// else redirects to FULL_CLIENT_URL (external host), else 404. New players grab
+// this once, unzip into an empty folder, then run the patcher to catch up.
+app.MapGet("/download", () =>
+{
+    if (File.Exists(FullClientPath()))
+        return Results.File(FullClientPath(), "application/zip", fileDownloadName: "fiesta-client.zip");
+    return string.IsNullOrEmpty(fullClientUrl) ? Results.NotFound() : Results.Redirect(fullClientUrl, permanent: false);
+});
 
 // Baseline manifest = file->sha256 of the current full client. It's the
 // publishing baseline `fiesta-patch pack --server` diffs against (hashes only,
@@ -80,6 +95,9 @@ app.MapPut("/patches/{file}", (string file, HttpRequest req) =>
 app.MapPut("/patch-index.json", (HttpRequest req) => SaveAsync(req, IndexPath()));
 
 app.MapPut("/patch-manifest.json", (HttpRequest req) => SaveAsync(req, ManifestPath()));
+
+// Upload the full client (once, at seed -- or to refresh the download baseline).
+app.MapPut("/download", (HttpRequest req) => SaveAsync(req, FullClientPath()));
 
 app.Run();
 

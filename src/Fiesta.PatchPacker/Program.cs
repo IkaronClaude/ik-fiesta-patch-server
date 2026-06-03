@@ -21,6 +21,7 @@ for (int i = 1; i < args.Length; i++)
 string Req(string name) => opts.TryGetValue(name, out var v) && v.Length > 0
     ? v : throw new ArgException($"missing required option {name}");
 string? Opt(string name) => opts.TryGetValue(name, out var v) && v.Length > 0 ? v : null;
+bool Flag(string name) => opts.ContainsKey(name);
 
 try
 {
@@ -34,7 +35,8 @@ try
             {
                 // Publish mode: diff against the live server's baseline + upload.
                 return await PackCommand.PublishAsync(
-                    client, server, Req("--api-key"), Opt("--overrides"), Opt("--base-url"));
+                    client, server, Req("--api-key"), Opt("--overrides"), Opt("--base-url"),
+                    uploadFullClient: !Flag("--no-full-client"));
             }
             var outDir   = Req("--out");
             var manifest = Opt("--manifest") ?? Path.Combine(outDir, ".patch-manifest.json");

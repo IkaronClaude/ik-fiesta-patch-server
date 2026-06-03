@@ -57,7 +57,7 @@ $minVer = if ($null -ne $index.minIncrementalVersion) { [int]$index.minIncrement
 $master = $index.masterPatch
 
 if (($null -ne $master) -and ($currentVersion -lt ($minVer - 1))) {
-    Write-Host "Version $currentVersion is below minimum incremental v$minVer -- downloading full client..."
+    Write-Host "Version $currentVersion is below minimum incremental v$minVer -- catching up via master..."
     $masterUrl = $master.url
     if ($masterUrl -notmatch '^https?://') { $masterUrl = "${patchUrl}${masterUrl}" }
     Write-Host "  $($master.fileCount) files  $([math]::Round($master.sizeBytes / 1MB, 1)) MB"

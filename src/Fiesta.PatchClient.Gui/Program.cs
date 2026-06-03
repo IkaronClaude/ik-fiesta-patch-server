@@ -12,9 +12,27 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        CleanupOldExe(); // delete the previous exe left by a self-update
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         Application.Run(new MainForm());
+    }
+
+    // After a self-update the patcher relaunches, and the old exe (renamed to
+    // ".old" by the patch client) is no longer running -- delete it now.
+    private static void CleanupOldExe()
+    {
+        string? exe = Environment.ProcessPath;
+        if (exe is null) return;
+        try
+        {
+            foreach (string old in Directory.EnumerateFiles(
+                         Path.GetDirectoryName(exe)!, Path.GetFileName(exe) + ".old*"))
+            {
+                try { File.Delete(old); } catch { /* still locked; a later launch gets it */ }
+            }
+        }
+        catch { /* best effort */ }
     }
 }
 
@@ -101,6 +119,15 @@ internal sealed class MainForm : Form
             _bar.Style = ProgressBarStyle.Continuous;
             _bar.Value = _bar.Maximum;
             Append(result.Outcome == PatchOutcome.Failed ? $"FAILED: {result.Message}" : result.Message);
+
+            if (result.SelfUpdated)
+            {
+                Append("Patcher updated itself -- restarting...");
+                if (Environment.ProcessPath is { } exe)
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+                Application.Exit();
+                return;
+            }
         }
         catch (Exception ex)
         {

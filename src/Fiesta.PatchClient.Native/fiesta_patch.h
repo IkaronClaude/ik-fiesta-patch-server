@@ -33,6 +33,8 @@ typedef void (*fiesta_patch_progress)(const char *phase,
  * Returns:
  *    0  already up to date
  *    1  updated / repaired
+ *    2  updated AND the calling exe was replaced (self-update) -- relaunch it,
+ *       then on next start delete the "<exe>.old" left next to it
  *   -1  error (network, hash mismatch, bad index, ...)
  *   -2  invalid arguments (null/empty base_url or client_dir)
  */

@@ -179,6 +179,12 @@ One shared core, four ways to ship it:
   WinForms patcher with Update / Repair / Repair(Full) on the C# library. A
   reference UI to fork. Reads `patcher.config` beside the exe and patches its own folder.
 
+**Self-update.** A patch may contain the patcher's own exe. Windows can't overwrite
+a running exe, so the library renames the running one aside to `<exe>.old`, writes
+the new one, and reports `SelfUpdated` (native return `2`); the GUI then relaunches
+and deletes the `.old` on next start. (The `.bat` patcher isn't itself running, so
+it just overwrites the exe normally.)
+
 ## License
 
 [Apache License 2.0](LICENSE).

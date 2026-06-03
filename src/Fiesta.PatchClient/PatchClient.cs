@@ -38,7 +38,10 @@ public enum PatchOutcome { UpToDate, Updated, Failed }
 /// <summary>Progress tick. <see cref="Total"/> is 0 when indeterminate.</summary>
 public sealed record PatchProgress(string Phase, long Current, long Total, string Message);
 
-public sealed record PatchResult(PatchOutcome Outcome, int FromVersion, int ToVersion, string Message);
+/// <summary><see cref="SelfUpdated"/> is true when a patch replaced the running
+/// executable (the patcher updated itself) -- the host should relaunch.</summary>
+public sealed record PatchResult(
+    PatchOutcome Outcome, int FromVersion, int ToVersion, string Message, bool SelfUpdated = false);
 
 /// <summary>
 /// Applies published patches to a local client directory: reads the current
@@ -49,6 +52,9 @@ public sealed record PatchResult(PatchOutcome Outcome, int FromVersion, int ToVe
 public sealed class PatchClient
 {
     private readonly HttpClient _http;
+    // Path of the running executable, so a patch that contains it can self-update.
+    private readonly string? _processPath = Environment.ProcessPath;
+    private bool _selfUpdated;
 
     public PatchClient(HttpClient? http = null) => _http = http ?? new HttpClient();
 
@@ -74,6 +80,7 @@ public sealed class PatchClient
     private async Task<PatchResult> RunAsync(
         PatchClientOptions options, IProgress<PatchProgress>? progress, CancellationToken ct)
     {
+        _selfUpdated = false;
         string baseUrl = options.BaseUrl.TrimEnd('/') + "/";
         Directory.CreateDirectory(options.ClientDir);
         string versionFile = Path.Combine(options.ClientDir, options.VersionFileName);
@@ -98,7 +105,7 @@ public sealed class PatchClient
             await ReapplyAsync(baseUrl, index, options.ClientDir, progress, ct).ConfigureAwait(false);
             WriteVersion(versionFile, index.LatestVersion);
             return new PatchResult(PatchOutcome.Updated, -1, index.LatestVersion,
-                $"Repaired to version {index.LatestVersion}.");
+                $"Repaired to version {index.LatestVersion}.", SelfUpdated: _selfUpdated);
         }
 
         // Normal update.
@@ -114,7 +121,7 @@ public sealed class PatchClient
             await DownloadVerifyExtractAsync(baseUrl, master, options.ClientDir, progress, ct).ConfigureAwait(false);
             WriteVersion(versionFile, master.Version);
             return new PatchResult(PatchOutcome.Updated, Math.Max(current, 0), master.Version,
-                $"Caught up to version {master.Version}.");
+                $"Caught up to version {master.Version}.", SelfUpdated: _selfUpdated);
         }
 
         if (current >= index.LatestVersion)
@@ -131,7 +138,7 @@ public sealed class PatchClient
         }
 
         return new PatchResult(PatchOutcome.Updated, current, index.LatestVersion,
-            $"Updated to version {index.LatestVersion}.");
+            $"Updated to version {index.LatestVersion}.", SelfUpdated: _selfUpdated);
     }
 
     // Light/Full repair: re-apply the master (cumulative touched files) + any
@@ -165,7 +172,7 @@ public sealed class PatchClient
                 await using var dst = File.Create(tmp);
                 await src.CopyToAsync(dst, ct).ConfigureAwait(false);
             }
-            ZipFile.ExtractToDirectory(tmp, clientDir, overwriteFiles: true);
+            ExtractOver(tmp, clientDir);
         }
         finally
         {
@@ -199,12 +206,44 @@ public sealed class PatchClient
                     $"SHA-256 mismatch for v{patch.Version} (expected {patch.Sha256}, got {actual}).");
             }
 
-            ZipFile.ExtractToDirectory(tmp, clientDir, overwriteFiles: true);
+            ExtractOver(tmp, clientDir);
             Report(progress, "extract", patch.Version, 0, $"Applied v{patch.Version}.");
         }
         finally
         {
             if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    // Extract a zip over the client dir, overwriting. If an entry targets the
+    // running executable (the patcher updating itself), Windows won't let us
+    // overwrite it in place -- rename the running exe aside to ".old", write the
+    // new one, and flag _selfUpdated so the host can relaunch (and the next launch
+    // can delete the ".old").
+    private void ExtractOver(string zipPath, string clientDir)
+    {
+        string root = Path.GetFullPath(clientDir).TrimEnd(Path.DirectorySeparatorChar);
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (ZipArchiveEntry entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name)) continue; // directory entry
+            string dest = Path.GetFullPath(Path.Combine(root, entry.FullName));
+            if (!dest.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                continue; // zip-slip guard
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+
+            if (_processPath != null
+                && string.Equals(dest, _processPath, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(dest))
+            {
+                string old = dest + ".old";
+                try { if (File.Exists(old)) File.Delete(old); }
+                catch { old = dest + ".old." + Guid.NewGuid().ToString("N"); } // prior .old still locked
+                File.Move(dest, old); // renaming a running exe is allowed on Windows
+                _selfUpdated = true;
+            }
+
+            entry.ExtractToFile(dest, overwrite: true);
         }
     }
 

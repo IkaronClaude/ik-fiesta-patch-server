@@ -42,7 +42,7 @@ internal static unsafe class Exports
             return result.Outcome switch
             {
                 PatchOutcome.UpToDate => 0,
-                PatchOutcome.Updated => 1,
+                PatchOutcome.Updated => result.SelfUpdated ? 2 : 1, // 2 = the host exe was replaced; relaunch it
                 _ => -1,
             };
         }
